@@ -1,24 +1,24 @@
 {
     "name": "large-file-formatter",
     "displayName": "Large File Formatter",
-    "description": "Fast and safe formatter for very large files",
+    "description": "Lossless formatter for JSON, XML and HTML, including JSON and XML files over 50 MB",
     "publisher": "iamshreydxv",
-    "version": "0.2.0",
+    "version": "0.3.0",
     "license": "MIT",
     "icon": "assets/formatter.png",
     "keywords": [
         "xml",
         "json",
+        "jsonc",
         "html",
         "formatter",
-        "formatting",
+        "minify",
+        "lossless",
         "large files",
-        "performance",
-        "worker threads",
         "vscode"
     ],
     "engines": {
-        "vscode": "^1.60.0"
+        "vscode": "^1.75.0"
     },
     "files": [
         "dist/**/*.js",
@@ -29,57 +29,86 @@
         "package.json"
     ],
     "categories": [
-        "Formatters",
-        "Other"
+        "Formatters"
     ],
     "activationEvents": [
-        "onLanguage:xml",
         "onLanguage:json",
+        "onLanguage:jsonc",
+        "onLanguage:xml",
         "onLanguage:html"
     ],
     "main": "./dist/extension.js",
+    "capabilities": {
+        "untrustedWorkspaces": {
+            "supported": true
+        },
+        "virtualWorkspaces": {
+            "supported": "limited",
+            "description": "Formatting to a new file needs files on disk."
+        }
+    },
     "contributes": {
         "commands": [
             {
                 "command": "large-file-formatter.formatCurrentDocument",
-                "title": "Large File Formatter: Format Current Document"
+                "title": "Format Current Document",
+                "category": "Large File Formatter"
+            },
+            {
+                "command": "large-file-formatter.minifyCurrentDocument",
+                "title": "Minify Current Document",
+                "category": "Large File Formatter"
+            },
+            {
+                "command": "large-file-formatter.formatFileToNewFile",
+                "title": "Format to New File...",
+                "category": "Large File Formatter"
             }
         ],
+        "menus": {
+            "explorer/context": [
+                {
+                    "command": "large-file-formatter.formatFileToNewFile",
+                    "when": "resourceScheme == file && resourceLangId =~ /^(json|jsonc|xml)$/",
+                    "group": "7_modification"
+                }
+            ]
+        },
         "configuration": {
             "title": "Large File Formatter",
             "properties": {
                 "large-file-formatter.insertFinalNewline": {
                     "type": "boolean",
                     "default": true,
-                    "description": "Insert a trailing newline when formatting XML, JSON, or HTML."
+                    "scope": "resource",
+                    "description": "End formatted documents with a line break."
                 },
                 "large-file-formatter.workerThresholdBytes": {
                     "type": "number",
                     "default": 131072,
                     "minimum": 1024,
-                    "description": "Minimum XML document size in bytes before formatting is offloaded to a worker thread."
-                },
-                "large-file-formatter.jsonWorkerThresholdBytes": {
-                    "type": "number",
-                    "default": 131072,
-                    "minimum": 1024,
-                    "description": "Minimum JSON document size in bytes before formatting is offloaded to a worker thread."
-                },
-                "large-file-formatter.htmlWorkerThresholdBytes": {
-                    "type": "number",
-                    "default": 131072,
-                    "minimum": 1024,
-                    "description": "Minimum HTML document size in bytes before formatting is offloaded to a worker thread."
+                    "scope": "resource",
+                    "description": "Documents of at least this size are formatted on a separate thread."
                 },
                 "large-file-formatter.showFormatTiming": {
                     "type": "boolean",
-                    "default": true,
-                    "description": "Show a popup with formatting duration after every format operation."
+                    "default": false,
+                    "scope": "resource",
+                    "description": "Show a message with the size, duration and number of items checked after each format."
                 },
-                "large-file-formatter.showFormatDetails": {
-                    "type": "boolean",
-                    "default": true,
-                    "description": "Include worker, fallback, size, threshold, edit count, and token count details in format timing popups."
+                "large-file-formatter.jsonWorkerThresholdBytes": {
+                    "type": "number",
+                    "minimum": 1024,
+                    "scope": "resource",
+                    "description": "Overrides workerThresholdBytes for JSON.",
+                    "deprecationMessage": "Use large-file-formatter.workerThresholdBytes instead."
+                },
+                "large-file-formatter.htmlWorkerThresholdBytes": {
+                    "type": "number",
+                    "minimum": 1024,
+                    "scope": "resource",
+                    "description": "Overrides workerThresholdBytes for HTML.",
+                    "deprecationMessage": "Use large-file-formatter.workerThresholdBytes instead."
                 }
             }
         }
@@ -87,13 +116,13 @@
     "scripts": {
         "vscode:prepublish": "pnpm run package",
         "compile": "pnpm run check-types && pnpm run lint && node esbuild.js",
-        "watch": "npm-run-all -p watch:*",
+        "watch": "pnpm run \"/^watch:/\"",
         "watch:esbuild": "node esbuild.js --watch",
         "watch:tsc": "tsc --noEmit --watch --project tsconfig.json",
         "package": "pnpm run check-types && pnpm run lint && node esbuild.js --production",
         "compile-tests": "tsc -p . --outDir out",
         "watch-tests": "tsc -p . -w --outDir out",
-        "pretest": "pnpm run compile-tests && pnpm run compile && pnpm run lint",
+        "pretest": "pnpm run compile-tests && pnpm run compile",
         "check-types": "tsc --noEmit",
         "lint": "eslint src",
         "test": "vscode-test",
@@ -105,16 +134,15 @@
     },
     "devDependencies": {
         "@types/mocha": "^10.0.10",
-        "@types/node": "22.x",
-        "@types/vscode": "^1.60.0",
+        "@types/node": "~16.18.126",
+        "@types/vscode": "1.75.0",
         "@vscode/test-cli": "^0.0.12",
         "@vscode/test-electron": "^2.5.2",
-        "esbuild": "^0.27.3",
-        "eslint": "^9.39.3",
-        "npm-run-all": "^4.1.5",
-        "prettier": "^3.8.1",
+        "esbuild": "^0.27.7",
+        "eslint": "^9.39.5",
+        "prettier": "^3.10.3",
         "typescript": "^5.9.3",
-        "typescript-eslint": "^8.56.1"
+        "typescript-eslint": "^8.77.0"
     },
     "badges": [
         {

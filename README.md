@@ -1,141 +1,62 @@
 # Large File Formatter
 
-Fast, safe, token-based formatter for very large **XML**, **JSON**, and **HTML** files in VS Code & Cursor.
+Formats **JSON**, **XML** and **HTML** in VS Code without changing your content, including JSON and XML files over 50 MB.
 
-A formatter built to handle huge documents without blocking the editor — with structural safety checks, minimal edits, worker-thread offloading and performance visibility.
+## What it promises
 
----
-
-## Unique features
-
-- Worker-thread formatting for large files  
-  Offloads formatting to a Node worker when a file exceeds a configurable byte threshold (per language) so VS Code stays responsive.
-
-- Structural validation with automatic safe fallback  
-  Re-tokenizes formatted output and compares a structural signature; if the structure changes, the extension preserves the original content to avoid corrupting XML, JSON, or HTML.
-
-- Token-aware tokenizer & formatter (XML, JSON, and HTML)  
-  XML: declarations, DOCTYPE, processing instructions, comments, CDATA, quoted attributes. JSON: objects, arrays, strings, numbers, literals. HTML: void elements, comments, DOCTYPE, and raw-text elements (`script`, `style`, `textarea`, `title`, …) — more robust than regex-based formatters.
-
-- Minimal, offset-based edits  
-  Computes the smallest replacement range and applies only that edit to reduce undo churn and preserve editor state (selections, cursors).
-
-- Performance visibility  
-  Optional info popups show duration, worker/fallback status, size/threshold, edit count and token count.
-
-- Diagnostics and graceful error handling  
-  Emits warnings for unterminated or invalid tokens; worker failures fall back to a safe main-thread pass.
-
----
-
-## Our formatter vs normal formatters
-
-|                          | Normal formatters                       | Large File Formatter                              |
-| ------------------------ | --------------------------------------- | ------------------------------------------------- |
-| **Where it runs**        | Main thread (same as the editor)        | Worker thread for large files                     |
-| **On huge files**        | Editor can freeze or time out           | Stays responsive; work runs off the main thread   |
-| **Speed on large files** | Often slow or unusable (MB-sized files) | Much lower formatting time for the same file size |
-
-**Example (XML, ~20 MB file):**
-
-```
-File Size: 20.66 MB
-Tokens: 3,200,003
-Formatting Time: 5133 ms
-Worker Thread: enabled
-Memory Mode: large-file
-```
-
-That’s a format time that most built-in or main-thread formatters cannot match on files this size — and the editor stays usable while it runs. Try the same file with a normal formatter and compare.
-
----
+- **Only whitespace changes.** Every other character is copied as it is: large numbers, escapes, comments, CDATA, attribute quotes. The result is compared with the original before it is used.
+- **If it doesn't understand the file, it doesn't touch it.** You get the line and the reason, and the document stays as it was.
+- **Whitespace that matters is kept.** Text in XML elements, `xml:space="preserve"`, and spacing around inline HTML are left alone.
+- **The editor stays usable.** Documents of 128 KB and more are formatted on a separate thread, and large jobs can be cancelled.
 
 ## Commands
 
-- `Large File Formatter: Format Current Document` — format the current XML, JSON, or HTML document (also bound to the standard Format Document action).
+| Command                                         | What it does                                                             |
+| ----------------------------------------------- | ------------------------------------------------------------------------ |
+| `Large File Formatter: Format Current Document` | Formats the open document, whichever formatter is your default           |
+| `Large File Formatter: Minify Current Document` | Removes whitespace that carries no meaning; comments are kept            |
+| `Large File Formatter: Format to New File...`   | Formats a JSON or XML file on disk into a new file; also in the Explorer |
 
----
+VS Code's own **Format Document** and format on save work too. In large documents, prefer the command above: it keeps your cursor in place, which VS Code's own action does not. If you have several formatters installed, choose this one with **Format Document With...**. **Format Selection** works for JSON and XML when you select one complete value or element.
+
+## Files over 50 MB
+
+VS Code does not share documents above 50 MB with extensions, so no extension can format them in the editor. Use **Format to New File...** instead. It reads the file in pieces, so it does not need to fit in memory, and it never overwrites the original. JSON and XML in UTF-8 or a single-byte encoding such as ISO-8859-1 are supported; UTF-16 is not.
+
+## What to expect per language
+
+- **JSON and JSON with Comments:** comments and trailing commas are kept. Anything else outside the JSON standard, such as single quotes or `NaN`, is reported instead of guessed at. JSON Lines is not supported.
+- **XML:** only elements that contain nothing but other elements are indented. Documents that are not well formed are reported.
+- **HTML:** indentation is added only between block elements such as `div`, `ul` and `table`. Lines with text or inline elements stay as written, as do `pre`, `textarea`, `script` and `style`, and parts where closing tags such as `</li>` are left out. This formatter does not wrap lines or format embedded CSS and JavaScript. It cannot see your stylesheets: if CSS turns a block element into `inline-block`, or sets `white-space: pre` in a stylesheet, added whitespace can become visible.
 
 ## Settings
 
-- `large-file-formatter.insertFinalNewline` (boolean, default: `true`)  
-  Append a trailing newline when formatting XML, JSON, or HTML.
+| Setting                                     | Default  | Description                                                     |
+| ------------------------------------------- | -------- | --------------------------------------------------------------- |
+| `large-file-formatter.insertFinalNewline`   | `true`   | End formatted documents with a line break                       |
+| `large-file-formatter.workerThresholdBytes` | `131072` | Documents of at least this size are formatted on another thread |
+| `large-file-formatter.showFormatTiming`     | `false`  | Show size, duration and number of items checked after a format  |
 
-- `large-file-formatter.workerThresholdBytes` (number, default: `131072`)  
-  Minimum XML document size (bytes) before formatting is offloaded to a worker.
+Indentation follows the editor's tab settings.
 
-- `large-file-formatter.jsonWorkerThresholdBytes` (number, default: `131072`)  
-  Minimum JSON document size (bytes) before formatting is offloaded to a worker.
+## Measured performance
 
-- `large-file-formatter.htmlWorkerThresholdBytes` (number, default: `131072`)  
-  Minimum HTML document size (bytes) before formatting is offloaded to a worker.
+One run each on one Windows 11 computer with VS Code 1.151. Your numbers will differ.
 
-- `large-file-formatter.showFormatTiming` (boolean, default: `true`)  
-  Show a popup with formatting duration after each format.
+| Input                                      | Time  |
+| ------------------------------------------ | ----- |
+| JSON, 18 million characters, in the editor | 2.9 s |
+| XML, 21 million characters, in the editor  | 4.3 s |
+| XML, 296 MB, to a new file                 | 30 s  |
 
-- `large-file-formatter.showFormatDetails` (boolean, default: `true`)  
-  Include worker/fallback/size/edits/token details in the timing popup.
+The last one was measured in Node.js, outside VS Code, and used about 300 MB of memory at its peak.
 
----
-
-## Why choose this formatter?
-
-- Designed for very large XML, JSON, and HTML files where main-thread formatters can freeze the editor.
-- Prioritizes safety — structural validation plus automatic fallback prevents accidental corruption.
-- Minimizes editor churn through minimal-range edits and provides visibility into performance and decisions.
-
----
-
-## Quick start
-
-1. Install and enable the extension in VS Code.
-2. Open an XML, JSON, or HTML file and run “Format Document” or use the extension commands.
-3. Tune behavior under `Preferences → Settings → Large File Formatter`.
-
----
-
-## Architecture (simplified)
-
-```mermaid
-flowchart TB
-  Editor --> XmlProv[XML Provider]
-  Editor --> JsonProv[JSON Provider]
-  Editor --> HtmlProv[HTML Provider]
-  XmlProv --> Client[FormatWorkerClient]
-  JsonProv --> Client
-  HtmlProv --> Client
-  Client -->|language + options| Worker[Worker]
-  Worker --> Dispatch{Dispatch}
-  Dispatch -->|xml| XmlPipeline[XML pipeline]
-  Dispatch -->|json| JsonPipeline[JSON pipeline]
-  Dispatch -->|html| HtmlPipeline[HTML pipeline]
-  XmlPipeline --> Edits[Minimal edits]
-  JsonPipeline --> Edits
-  HtmlPipeline --> Edits
-  Edits --> Provider
-```
-
----
-
-## Known constraints
-
-- XML/HTML: avoids aggressive reflow in mixed-content nodes to preserve semantics.
-- HTML: void elements (`br`, `img`, …) are treated as self-closing for indentation; `script`/`style`/`textarea`/`title` content is preserved as raw text.
-- For malformed XML, JSON, or HTML, the formatter may fall back to the original input to guarantee safety.
-
----
+VS Code itself needs a moment to apply a large change, during which the editor can pause.
 
 ## Contributing
 
-GitIngest is open source and we welcome contributions.
+[Report a problem or suggest something](https://github.com/ShreyPurohit/Large-File-Formatter/issues), or see [CONTRIBUTING.md](CONTRIBUTING.md) for the development setup.
 
-- 🌟 **Star the repository** – Help others discover Large File Formatter
-- 🐛 **Report bugs** – [Open an issue](https://github.com/ShreyPurohit/Large-File-Formatter/issues)
-- 💡 **Suggest features** – Share ideas via [GitHub Discussions](https://github.com/ShreyPurohit/Large-File-Formatter/discussions) or issues
-- 🔧 **Contribute code** – See **[CONTRIBUTING.md](CONTRIBUTING.md)** for development setup, code style, and how to submit pull requests
+## License
 
----
-
-## 📜 License
-
-This project is licensed under the **MIT License**. See the [LICENSE](LICENSE) file for complete details.
+[MIT](LICENSE)
