@@ -3,6 +3,9 @@ export const VOID_ELEMENTS: ReadonlySet<string> = new Set(
     'area base br col embed hr img input link meta param source track wbr'.split(' '),
 );
 
+/** Elements whose content follows XML rules, where `<path/>` is a complete element. */
+export const FOREIGN_ROOTS: ReadonlySet<string> = new Set(['svg', 'math']);
+
 /** Elements whose content is text, not markup, up to the matching closing tag. */
 export const RAW_TEXT_ELEMENTS: ReadonlySet<string> = new Set(
     'script style textarea title xmp iframe noembed noframes noscript'.split(' '),

@@ -1,6 +1,6 @@
 import { ChunkScanner } from '../chunkScanner';
 import { FormatRefusal } from '../types';
-import { RAW_TEXT_ELEMENTS } from './html';
+import { FOREIGN_ROOTS, RAW_TEXT_ELEMENTS, VOID_ELEMENTS } from './html';
 
 export type MarkupDialect = 'xml' | 'html';
 
@@ -21,6 +21,8 @@ const HTML_NAME_START = /[A-Za-z]/;
 export class MarkupScanner extends ChunkScanner {
     /** Set while inside an element such as `<script>`, whose content is not markup. */
     private rawTextElement: { readonly name: string; readonly offset: number } | null = null;
+    /** How many `<svg>` and `<math>` elements are open. */
+    private foreignDepth = 0;
 
     public constructor(
         private readonly dialect: MarkupDialect,
@@ -185,11 +187,29 @@ export class MarkupScanner extends ChunkScanner {
         }
         const written = buffer.slice(nameAt, nameEnd);
         const name = this.dialect === 'html' ? written.toLowerCase() : written;
-        const kind = nameAt === start + 2 ? 'close' : buffer[end - 2] === '/' ? 'empty' : 'open';
+        const kind =
+            nameAt === start + 2
+                ? 'close'
+                : buffer[end - 2] === '/' && this.slashCloses(name)
+                  ? 'empty'
+                  : 'open';
+        if (this.dialect === 'html' && FOREIGN_ROOTS.has(name) && kind !== 'empty') {
+            this.foreignDepth = Math.max(0, this.foreignDepth + (kind === 'open' ? 1 : -1));
+        }
         if (kind === 'open' && this.dialect === 'html' && RAW_TEXT_ELEMENTS.has(name)) {
             this.rawTextElement = { name, offset: this.base + start };
         }
         this.emit(kind, buffer, start, end, name);
+    }
+
+    /** Browsers ignore the slash in HTML tags such as `<pre/>`, which stay open. */
+    private slashCloses(name: string): boolean {
+        return (
+            this.dialect === 'xml' ||
+            this.foreignDepth > 0 ||
+            VOID_ELEMENTS.has(name) ||
+            FOREIGN_ROOTS.has(name)
+        );
     }
 
     private readRawText(
