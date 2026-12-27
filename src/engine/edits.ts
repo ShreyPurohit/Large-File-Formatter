@@ -6,8 +6,11 @@ export interface TextOffsetEdit {
     readonly newText: string;
 }
 
-/** Above this many separate edits, one large replacement is cheaper for the editor. */
-export const MAX_SEPARATE_EDITS = 2000;
+/**
+ * VS Code merges larger sets of edits into one, which loses the cursor. Sending one edit
+ * ourselves lets the command put the cursor back.
+ */
+export const MAX_SEPARATE_EDITS = 1000;
 
 /**
  * Describes the difference between a document and its formatted version. Only whitespace

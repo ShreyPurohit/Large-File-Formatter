@@ -17,11 +17,11 @@ Formats **JSON**, **XML** and **HTML** in VS Code without changing your content,
 | `Large File Formatter: Minify Current Document` | Removes whitespace that carries no meaning; comments are kept            |
 | `Large File Formatter: Format to New File...`   | Formats a JSON or XML file on disk into a new file; also in the Explorer |
 
-VS Code's own **Format Document** and format on save work too. If you have several formatters installed, choose this one with **Format Document With...**. **Format Selection** works for JSON and XML when you select one complete value or element.
+VS Code's own **Format Document** and format on save work too. In large documents, prefer the command above: it keeps your cursor in place, which VS Code's own action does not. If you have several formatters installed, choose this one with **Format Document With...**. **Format Selection** works for JSON and XML when you select one complete value or element.
 
 ## Files over 50 MB
 
-VS Code does not share documents above 50 MB with extensions, so no extension can format them in the editor. Use **Format to New File...** instead. It reads the file in pieces, so it does not need to fit in memory, and it never overwrites the original. JSON and XML in UTF-8 or another ASCII-based encoding are supported; UTF-16 is not.
+VS Code does not share documents above 50 MB with extensions, so no extension can format them in the editor. Use **Format to New File...** instead. It reads the file in pieces, so it does not need to fit in memory, and it never overwrites the original. JSON and XML in UTF-8 or a single-byte encoding such as ISO-8859-1 are supported; UTF-16 is not.
 
 ## What to expect per language
 

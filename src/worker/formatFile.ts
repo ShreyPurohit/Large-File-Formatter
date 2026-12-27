@@ -11,8 +11,8 @@ const UTF8_BOM = Buffer.from([0xef, 0xbb, 0xbf]);
 /**
  * Formats a file of any size into a new file. The input is only ever read.
  *
- * Bytes are treated as Latin-1 characters. JSON and XML syntax is ASCII, so UTF-8 and other
- * ASCII-based encodings pass through byte for byte, including any invalid sequences.
+ * Bytes are treated as Latin-1 characters. JSON and XML syntax is ASCII, so UTF-8 and
+ * single-byte encodings pass through byte for byte, including any invalid sequences.
  */
 export function formatFile(
     request: FileRequest,
