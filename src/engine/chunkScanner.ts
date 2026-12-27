@@ -24,6 +24,11 @@ export abstract class ChunkScanner {
         this.finish();
     }
 
+    /** Text held back because its token is not complete yet. */
+    public get unfinished(): string {
+        return this.carry + this.pending.join('');
+    }
+
     /**
      * Consumes complete tokens and returns how much of the buffer was used.
      * When `isLast` is true, no more text will follow.
