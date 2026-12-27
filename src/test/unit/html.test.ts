@@ -45,6 +45,10 @@ suite('HTML', () => {
             '<div><img src="a"><img src="b"></div>',
             '<div><my-tag></my-tag><p>x</p></div>',
             '<div>\u00a0</div>',
+            '<p>a<span><script>x</script></span>b</p>',
+            '<p>Price:<span itemscope><meta itemprop="p" content="1"></span>5</p>',
+            'x<a><template></template></a>y',
+            '<div><a><div>x</div></a></div>',
             '<p>a < b and c > d</p>',
             '<p>1 <</p>',
         ]) {
