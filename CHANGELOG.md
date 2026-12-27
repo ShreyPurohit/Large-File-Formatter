@@ -19,7 +19,7 @@ The formatters were rewritten. 0.2.0 could remove or change content in some file
 - The command now uses this formatter even when another one is the default.
 - Cancelling now stops the work. Previously the next format had to wait for it.
 - A crashed worker no longer makes the next format fail.
-- The cursor stays on the same text after formatting a large document.
+- The extension's own commands keep the cursor on the same text in large documents. With VS Code's Format Document and format on save, VS Code still moves it to the end when there are more than about 1,000 changes.
 
 ### Added
 

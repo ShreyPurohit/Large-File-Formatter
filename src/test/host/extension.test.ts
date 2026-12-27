@@ -90,7 +90,7 @@ suite('In VS Code', function () {
     });
 
     test('keeps the cursor on the same text, for small and large documents', async () => {
-        for (const rows of [50, 20_000]) {
+        for (const rows of [50, 160, 240, 20_000]) {
             const values = Array.from({ length: rows }, (_, i) => ({
                 id: i,
                 name: i === rows / 2 ? 'MARKER' : 'row',
