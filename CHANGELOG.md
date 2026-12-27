@@ -6,6 +6,41 @@ Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how 
 
 ## [Unreleased]
 
+## [0.3.0]
+
+The formatters were rewritten. 0.2.0 could remove or change content in some files; updating is recommended.
+
+### Fixed
+
+- **JSON:** characters that are not valid JSON were silently removed. The document is now left unchanged and the line is reported.
+- **XML:** CDATA, whitespace-only values, non-breaking spaces and `xml:space="preserve"` areas could be changed.
+- **HTML:** spacing around inline elements and inside `pre` and `textarea` could be changed.
+- **HTML:** lists without `</li>` could grow to many times their size, and pages with many scripts became very slow.
+- The command now uses this formatter even when another one is the default.
+- Cancelling now stops the work. Previously the next format had to wait for it.
+- A crashed worker no longer makes the next format fail.
+- The cursor stays on the same text after formatting a large document.
+
+### Added
+
+- **Format to New File** for JSON and XML files of any size, including those above VS Code's 50 MB limit for extensions.
+- **Minify Current Document.**
+- **JSON with Comments** (`jsonc`). Comments and trailing commas are kept in JSON too.
+- **Format Selection** for one complete JSON value or XML element.
+
+### Changed
+
+- Memory use no longer grows with the number of tokens, and formatting is faster.
+- HTML is only indented between block elements. Lines with text or inline elements stay as written.
+- XML and HTML that cannot be read reliably is reported instead of formatted partly.
+- `showFormatTiming` is now off by default.
+- `workerThresholdBytes` applies to all languages. `jsonWorkerThresholdBytes` and `htmlWorkerThresholdBytes` are deprecated but still work.
+- Requires VS Code 1.75 or later.
+
+### Removed
+
+- The `showFormatDetails` setting. The timing message always shows the details that matter.
+
 ## [0.2.0] - 2026-08-03
 
 ### Added
