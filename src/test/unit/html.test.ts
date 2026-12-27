@@ -100,6 +100,20 @@ suite('HTML', () => {
         }
     });
 
+    test('ignores the slash in tags that browsers keep open', () => {
+        for (const html of [
+            '<pre/><div><div>a</div><div>b</div></div></pre>',
+            '<pre class=x/><div><p>a</p><p>b</p></div></pre>',
+            '<textarea/><div><p>a</p></div></textarea>',
+        ]) {
+            assert.strictEqual(format('html', html), html);
+        }
+        assert.strictEqual(
+            format('html', '<div><hr/><p><svg><title/><path/></svg></p><div><p>b</p></div></div>'),
+            '<div>\n  <hr/>\n  <p><svg><title/><path/></svg></p>\n  <div>\n    <p>b</p>\n  </div>\n</div>',
+        );
+    });
+
     test('refuses markup that ends mid-tag', () => {
         assert.strictEqual(refusal('html', '<div><script>x').offset, 5);
         refusal('html', '<div class="a');
