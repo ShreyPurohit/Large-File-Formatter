@@ -57,6 +57,13 @@ Before opening a PR, make sure:
 - [ ] README/settings/commands are updated if user-facing behavior changed
 - [ ] Changelog entry is added when appropriate
 
+## Releasing
+
+1. Set the version in `package.json` and add a dated section to `CHANGELOG.md`.
+2. Optional: run the **Release** workflow from the Actions tab for a trial. It publishes nothing unless you tick the box.
+3. Push a tag such as `v0.3.0`. The workflow runs all checks and creates the GitHub release with the package attached.
+4. Publish that package with `npx vsce publish --packagePath <file>` and `npx ovsx publish <file>`.
+
 ## Reporting issues
 
 When filing a bug, include:
