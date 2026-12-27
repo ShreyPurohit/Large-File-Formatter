@@ -34,6 +34,7 @@ export class WorkerClient {
     private active: Job | null = null;
     private readonly queue: Job[] = [];
     private idleTimer: NodeJS.Timeout | null = null;
+    private stopping: Promise<unknown> = Promise.resolve();
 
     public constructor(
         private readonly workerPath: string,
@@ -69,14 +70,17 @@ export class WorkerClient {
         });
     }
 
-    public dispose(): void {
-        const jobs = this.active === null ? this.queue : [this.active, ...this.queue];
-        for (const job of jobs.splice(0)) {
+    /** Cancels everything. Jobs settle once the thread is gone, as they do when cancelled. */
+    public async dispose(): Promise<void> {
+        const jobs = this.queue.splice(0);
+        if (this.active !== null) {
+            jobs.unshift(this.active);
+            this.active = null;
+        }
+        await this.stopWorker();
+        for (const job of jobs) {
             job.settle(new CancelledError());
         }
-        this.queue.length = 0;
-        this.active = null;
-        void this.stopWorker();
     }
 
     private cancel(job: Job): void {
@@ -175,6 +179,8 @@ export class WorkerClient {
             clearTimeout(this.idleTimer);
             this.idleTimer = null;
         }
-        await worker?.terminate();
+        // Also waits for a thread that an earlier call is still stopping.
+        this.stopping = Promise.all([this.stopping, worker?.terminate()]);
+        await this.stopping;
     }
 }

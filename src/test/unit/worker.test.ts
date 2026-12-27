@@ -105,7 +105,7 @@ suite('Worker', () => {
     test('dispose settles everything', async () => {
         const { client, workers } = withFakes();
         const jobs = [client.run(request('1'), never), client.run(request('2'), never)];
-        client.dispose();
+        void client.dispose();
         for (const job of jobs) {
             await assert.rejects(job, CancelledError);
         }

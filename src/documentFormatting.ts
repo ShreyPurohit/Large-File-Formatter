@@ -3,6 +3,7 @@ import * as vscode from 'vscode';
 import { TextOffsetEdit, mapOffset } from './engine/edits';
 import { EditOutcome, TextRange, formatToEdits } from './engine/formatEdits';
 import { FormatLanguage, LayoutOptions } from './engine/types';
+import { ReportedProblems } from './reportedProblems';
 import { Settings, readSettings } from './settings';
 import { CancelledError, WorkerClient, WorkerFailedError } from './worker/client';
 import { TextRequest } from './worker/protocol';
@@ -25,8 +26,7 @@ export function isSupported(languageId: string): languageId is FormatLanguage {
 
 export class DocumentFormatting implements vscode.Disposable {
     private readonly disposables: vscode.Disposable[] = [];
-    /** Last problem shown per document, so format-on-save does not repeat it. */
-    private readonly reported = new Map<string, string>();
+    private readonly reported = new ReportedProblems();
 
     public constructor(private readonly client: WorkerClient) {
         for (const language of LANGUAGES) {
@@ -50,7 +50,7 @@ export class DocumentFormatting implements vscode.Disposable {
         }
         this.disposables.push(
             vscode.workspace.onDidCloseTextDocument((document) =>
-                this.reported.delete(document.uri.toString()),
+                this.reported.clear(document.uri.toString()),
             ),
         );
     }
@@ -94,27 +94,43 @@ export class DocumentFormatting implements vscode.Disposable {
         }
         if (document.isClosed || document.version !== version) {
             void vscode.window.showWarningMessage(
-                'Not formatted: the document changed in the meantime. Please try again.',
+                'Not formatted: the document was changed or closed in the meantime. Please try again.',
             );
             return;
         }
-        // One large edit would leave the cursor at its end, so note where it belongs.
-        const target =
-            outcome.edits.length === 1 && editor.selections.length === 1
-                ? this.selectionAfter(editor, text, outcome.edits[0])
-                : null;
-        const applied = await editor.edit((builder) => {
-            for (const edit of outcome.edits) {
-                builder.replace(toRange(document, edit), edit.newText);
-            }
-        });
+        // The user may have moved to another tab, which makes the original editor unusable.
+        const visible = vscode.window.visibleTextEditors;
+        const current = visible.includes(editor)
+            ? editor
+            : visible.find((candidate) => candidate.document === document);
+        const applied =
+            current === undefined
+                ? await applyInBackground(document, outcome.edits)
+                : await this.applyInEditor(current, text, outcome.edits);
         if (!applied) {
             void vscode.window.showWarningMessage(
                 'Not formatted: the editor did not accept the change. Is the file read-only?',
             );
-            return;
         }
-        if (target !== null) {
+    }
+
+    private async applyInEditor(
+        editor: vscode.TextEditor,
+        text: string,
+        edits: readonly TextOffsetEdit[],
+    ): Promise<boolean> {
+        const { document } = editor;
+        // One large edit would leave the cursor at its end, so note where it belongs.
+        const target =
+            edits.length === 1 && editor.selections.length === 1
+                ? this.selectionAfter(editor, text, edits[0])
+                : null;
+        const applied = await editor.edit((builder) => {
+            for (const edit of edits) {
+                builder.replace(toRange(document, edit), edit.newText);
+            }
+        });
+        if (applied && target !== null) {
             editor.selection = new vscode.Selection(
                 document.positionAt(target.anchor),
                 document.positionAt(target.active),
@@ -124,6 +140,7 @@ export class DocumentFormatting implements vscode.Disposable {
                 vscode.TextEditorRevealType.InCenterIfOutsideViewport,
             );
         }
+        return applied;
     }
 
     private async provide(
@@ -199,7 +216,7 @@ export class DocumentFormatting implements vscode.Disposable {
             }
         }
         if (outcome.ok) {
-            this.reported.delete(document.uri.toString());
+            this.reported.clear(document.uri.toString());
             if (settings.showFormatTiming) {
                 const elapsed = Math.round(performance.now() - startedAt);
                 void vscode.window.showInformationMessage(
@@ -217,11 +234,15 @@ export class DocumentFormatting implements vscode.Disposable {
     ): void {
         const position = document.positionAt(refusal.offset);
         const message = `Not formatted, nothing was changed. Line ${position.line + 1}, column ${position.character + 1}: ${refusal.reason}`;
-        const key = document.uri.toString();
-        if (!always && this.reported.get(key) === refusal.reason) {
+        const isNew = this.reported.isNew(
+            document.uri.toString(),
+            refusal.reason,
+            position.line,
+            position.character,
+        );
+        if (!always && !isNew) {
             return;
         }
-        this.reported.set(key, refusal.reason);
         void vscode.window.showWarningMessage(message, 'Go to Problem').then(async (choice) => {
             if (choice !== undefined) {
                 await vscode.window.showTextDocument(document, {
@@ -269,6 +290,18 @@ function toLayout(
         insertFinalNewline: settings.insertFinalNewline && !minify,
         minify,
     };
+}
+
+async function applyInBackground(
+    document: vscode.TextDocument,
+    edits: readonly TextOffsetEdit[],
+): Promise<boolean> {
+    const change = new vscode.WorkspaceEdit();
+    change.set(
+        document.uri,
+        edits.map((edit) => vscode.TextEdit.replace(toRange(document, edit), edit.newText)),
+    );
+    return vscode.workspace.applyEdit(change);
 }
 
 function toRange(document: vscode.TextDocument, edit: TextOffsetEdit): vscode.Range {
