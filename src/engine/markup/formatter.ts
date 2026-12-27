@@ -1,6 +1,12 @@
 import { Output } from '../output';
 import { FormatRefusal, LayoutOptions, isBlank } from '../types';
-import { BLOCK_ELEMENTS, PRESERVED_ELEMENTS, VOID_ELEMENTS, countImpliedEnds } from './html';
+import {
+    BLOCK_ELEMENTS,
+    CONTAINER_ELEMENTS,
+    PRESERVED_ELEMENTS,
+    VOID_ELEMENTS,
+    countImpliedEnds,
+} from './html';
 import { MarkupDialect, MarkupSink, MarkupTokenKind } from './scanner';
 
 const XML_SPACE = /\sxml:space\s*=\s*["'](preserve|default)["']/;
@@ -167,7 +173,7 @@ export class LayoutAnalyzer extends TreeWalker<AnalyzedElement> {
             offset,
             preserve: this.preserves(name, raw, inherited),
             hasElements: false,
-            isFixed: false,
+            isFixed: index > 0 && this.dialect === 'html' && !CONTAINER_ELEMENTS.has(name),
         };
     }
 

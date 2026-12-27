@@ -25,6 +25,19 @@ export const BLOCK_ELEMENTS: ReadonlySet<string> = new Set(
     ).split(' '),
 );
 
+/**
+ * Elements whose own content can be laid out. An inline element such as `<span>` never
+ * qualifies: whitespace inside it shows up in the surrounding line even if it holds only a
+ * `<script>`. The extra names are inline boxes that do not display whitespace inside them.
+ */
+export const CONTAINER_ELEMENTS: ReadonlySet<string> = new Set([
+    ...BLOCK_ELEMENTS,
+    'select',
+    'datalist',
+    'audio',
+    'video',
+]);
+
 const CLOSES_PARAGRAPH = new Set(
     (
         'address article aside blockquote center details dialog dir div dl fieldset figcaption ' +
