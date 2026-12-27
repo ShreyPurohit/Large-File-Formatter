@@ -1,248 +1,52 @@
-import { Worker } from 'node:worker_threads';
-import * as path from 'path';
+import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { buildMinimalTextEdits } from './common/edits';
-import { formatDocument, LANGUAGE_LABELS, WORKER_THRESHOLD_CONFIG_KEYS } from './common/pipelines';
-import { FormatLanguage, FormatOptions, WorkerFormatRequest, WorkerFormatResponse } from './types';
+import { DocumentFormatting } from './documentFormatting';
+import { activeFile, formatFileToNewFile } from './fileFormatting';
+import { WorkerClient } from './worker/client';
 
-interface FormatExecutionResult {
-    readonly formattedText: string;
-    readonly workerAttempted: boolean;
-    readonly workerUsed: boolean;
-    readonly fallbackUsed: boolean;
-    readonly tokenCount: number;
-}
-
-const SUPPORTED_LANGUAGES: readonly FormatLanguage[] = ['xml', 'json', 'html'];
-
-export function activate(context: vscode.ExtensionContext) {
-    const workerClient = new FormatWorkerClient(
+export function activate(context: vscode.ExtensionContext): void {
+    const client = new WorkerClient(
         context.asAbsolutePath(path.join('dist', 'worker', 'formatWorker.js')),
     );
-    context.subscriptions.push(workerClient);
+    const formatting = new DocumentFormatting(client);
 
-    for (const language of SUPPORTED_LANGUAGES) {
-        const provider = vscode.languages.registerDocumentFormattingEditProvider(
-            language,
-            createFormatProvider(language, workerClient),
+    const onActiveEditor = async (minify: boolean): Promise<void> => {
+        const editor = vscode.window.activeTextEditor;
+        if (editor !== undefined) {
+            await formatting.formatEditor(editor, minify);
+            return;
+        }
+        const file = activeFile();
+        if (file === undefined) {
+            void vscode.window.showWarningMessage('Open a JSON, XML or HTML file first.');
+            return;
+        }
+        const choice = await vscode.window.showWarningMessage(
+            'VS Code does not share files above 50 MB with extensions, so this one cannot be changed in the editor. It can be formatted to a new file instead.',
+            'Format to New File',
         );
-        context.subscriptions.push(provider);
-    }
+        if (choice !== undefined) {
+            await formatFileToNewFile(client, file);
+        }
+    };
 
     context.subscriptions.push(
-        vscode.commands.registerCommand('large-file-formatter.formatCurrentDocument', async () => {
-            await vscode.commands.executeCommand('editor.action.formatDocument');
-        }),
-    );
-}
-
-function createFormatProvider(
-    language: FormatLanguage,
-    workerClient: FormatWorkerClient,
-): vscode.DocumentFormattingEditProvider {
-    const label = LANGUAGE_LABELS[language];
-    return {
-        provideDocumentFormattingEdits: async (document, options, token) => {
-            const startedAt = performance.now();
-            if (token.isCancellationRequested) {
-                return [];
-            }
-
-            const text = document.getText();
-            const inputBytes = Buffer.byteLength(text, 'utf8');
-            const formatOptions = toFormatOptions(language, options);
-            const execution = await executeFormatting(language, text, formatOptions, workerClient);
-
-            if (token.isCancellationRequested) {
-                return [];
-            }
-
-            const edits = buildMinimalTextEdits(text, execution.formattedText);
-            const elapsedMs = performance.now() - startedAt;
-            const showFormatTiming = vscode.workspace
-                .getConfiguration('large-file-formatter')
-                .get<boolean>('showFormatTiming', true);
-            const showFormatDetails = vscode.workspace
-                .getConfiguration('large-file-formatter')
-                .get<boolean>('showFormatDetails', true);
-
-            if (showFormatTiming) {
-                const message = showFormatDetails
-                    ? [
-                          `File Size: ${formatBytes(inputBytes)}`,
-                          `Tokens: ${execution.tokenCount.toLocaleString()}`,
-                          `Formatting Time: ${Math.round(elapsedMs)} ms`,
-                          `Worker Thread: ${execution.workerUsed ? 'enabled' : execution.workerAttempted ? 'fallback' : 'disabled'}`,
-                          `Memory Mode: ${execution.workerUsed ? 'large-file' : 'inline'}`,
-                      ].join(' | ')
-                    : `${label} formatted in ${elapsedMs.toFixed(1)} ms`;
-                void vscode.window.showInformationMessage(message);
-            }
-            return edits.map((edit) =>
-                vscode.TextEdit.replace(
-                    new vscode.Range(
-                        document.positionAt(edit.start),
-                        document.positionAt(edit.end),
-                    ),
-                    edit.newText,
+        client,
+        formatting,
+        vscode.commands.registerCommand('large-file-formatter.formatCurrentDocument', () =>
+            onActiveEditor(false),
+        ),
+        vscode.commands.registerCommand('large-file-formatter.minifyCurrentDocument', () =>
+            onActiveEditor(true),
+        ),
+        vscode.commands.registerCommand(
+            'large-file-formatter.formatFileToNewFile',
+            (source?: vscode.Uri, target?: unknown) =>
+                formatFileToNewFile(
+                    client,
+                    source,
+                    target instanceof vscode.Uri ? target : undefined,
                 ),
-            );
-        },
-    };
-}
-
-export function deactivate() {
-    // no-op: disposables are handled by extension context
-}
-
-let requestCounter = 0;
-
-function createRequestId(): string {
-    requestCounter += 1;
-    return `format-${Date.now()}-${requestCounter}`;
-}
-
-function toFormatOptions(
-    language: FormatLanguage,
-    options: vscode.FormattingOptions,
-): FormatOptions {
-    const tabSize = Number.isFinite(options.tabSize) ? Math.max(1, Math.floor(options.tabSize)) : 2;
-    const indentUnit = options.insertSpaces ? ' '.repeat(tabSize) : '\t';
-    const config = vscode.workspace.getConfiguration('large-file-formatter');
-    const insertFinalNewline = config.get<boolean>('insertFinalNewline', true);
-    const thresholdKey = WORKER_THRESHOLD_CONFIG_KEYS[language];
-    const workerThresholdBytes = Math.max(1024, config.get<number>(thresholdKey, 128 * 1024));
-
-    return {
-        indentUnit,
-        insertFinalNewline,
-        useWorkerThresholdBytes: workerThresholdBytes,
-    };
-}
-
-async function executeFormatting(
-    language: FormatLanguage,
-    text: string,
-    formatOptions: FormatOptions,
-    workerClient: FormatWorkerClient,
-): Promise<FormatExecutionResult> {
-    const shouldUseWorker =
-        Buffer.byteLength(text, 'utf8') >= formatOptions.useWorkerThresholdBytes;
-    if (!shouldUseWorker) {
-        const direct = formatDocument(language, text, formatOptions);
-        return {
-            formattedText: direct.formattedText,
-            workerAttempted: false,
-            workerUsed: false,
-            fallbackUsed: direct.stats.usedFallback,
-            tokenCount: direct.stats.tokenCount,
-        };
-    }
-
-    const workerResponse = await workerClient.format({
-        requestId: createRequestId(),
-        language,
-        text,
-        options: formatOptions,
-    });
-    if (workerResponse.ok) {
-        return {
-            formattedText: workerResponse.result.formattedText,
-            workerAttempted: true,
-            workerUsed: true,
-            fallbackUsed: workerResponse.result.stats.usedFallback,
-            tokenCount: workerResponse.result.stats.tokenCount,
-        };
-    }
-
-    console.warn(`Format worker failed (${language}): ${workerResponse.message}`);
-    const fallback = formatDocument(language, text, formatOptions);
-    return {
-        formattedText: fallback.formattedText,
-        workerAttempted: true,
-        workerUsed: false,
-        fallbackUsed: true,
-        tokenCount: fallback.stats.tokenCount,
-    };
-}
-
-function formatBytes(bytes: number): string {
-    if (bytes < 1024) {
-        return `${bytes} B`;
-    }
-    if (bytes < 1024 * 1024) {
-        return `${(bytes / 1024).toFixed(1)} KB`;
-    }
-    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
-
-class FormatWorkerClient implements vscode.Disposable {
-    private readonly workerPath: string;
-    private readonly pending = new Map<
-        string,
-        {
-            resolve: (value: WorkerFormatResponse) => void;
-            reject: (reason?: unknown) => void;
-        }
-    >();
-    private worker: Worker | null = null;
-
-    public constructor(workerPath: string) {
-        this.workerPath = workerPath;
-    }
-
-    public async format(request: WorkerFormatRequest): Promise<WorkerFormatResponse> {
-        const worker = this.ensureWorker();
-        return new Promise<WorkerFormatResponse>((resolve, reject) => {
-            this.pending.set(request.requestId, { resolve, reject });
-            worker.postMessage(request);
-        });
-    }
-
-    public dispose(): void {
-        for (const pending of this.pending.values()) {
-            pending.reject(new Error('Worker disposed before response.'));
-        }
-        this.pending.clear();
-        if (this.worker !== null) {
-            void this.worker.terminate();
-            this.worker = null;
-        }
-    }
-
-    private ensureWorker(): Worker {
-        if (this.worker !== null) {
-            return this.worker;
-        }
-
-        const worker = new Worker(this.workerPath);
-        worker.on('message', (response: WorkerFormatResponse) => {
-            const entry = this.pending.get(response.requestId);
-            if (!entry) {
-                return;
-            }
-            this.pending.delete(response.requestId);
-            entry.resolve(response);
-        });
-        worker.on('error', (error: Error) => {
-            this.rejectAllPending(error);
-            this.worker = null;
-        });
-        worker.on('exit', (code: number) => {
-            if (code !== 0) {
-                this.rejectAllPending(new Error(`Format worker exited with code ${code}.`));
-            }
-            this.worker = null;
-        });
-
-        this.worker = worker;
-        return worker;
-    }
-
-    private rejectAllPending(reason: unknown): void {
-        for (const pending of this.pending.values()) {
-            pending.reject(reason);
-        }
-        this.pending.clear();
-    }
+        ),
+    );
 }
