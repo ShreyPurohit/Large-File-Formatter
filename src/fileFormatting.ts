@@ -5,11 +5,42 @@ import * as vscode from 'vscode';
 import { formatSize, indentUnitOf } from './documentFormatting';
 import { readSettings } from './settings';
 import { CancelledError, WorkerClient } from './worker/client';
-import { FileOutcome } from './worker/protocol';
+import { FileOutcome, FileRequest } from './worker/protocol';
+
+/** Runs file jobs and makes sure an interrupted one leaves nothing behind. */
+export class FileFormatting {
+    private readonly running = new Set<Promise<unknown>>();
+
+    public constructor(private readonly client: WorkerClient) {}
+
+    /** Stops running jobs and waits until their unfinished files are gone. */
+    public async dispose(): Promise<void> {
+        await this.client.dispose();
+        await Promise.allSettled(this.running);
+    }
+
+    public async run(
+        request: FileRequest,
+        signal: AbortSignal,
+        onProgress: (fraction: number) => void,
+    ): Promise<FileOutcome> {
+        const job = this.client.run(request, signal, onProgress).catch(async (error: unknown) => {
+            // The worker cleans up after itself unless it was stopped part-way.
+            await fs.rm(request.temporary, { force: true }).catch(() => undefined);
+            throw error;
+        });
+        this.running.add(job);
+        try {
+            return await job;
+        } finally {
+            this.running.delete(job);
+        }
+    }
+}
 
 /** Formats a file on disk into a new file. Works above VS Code's 50 MB limit for extensions. */
 export async function formatFileToNewFile(
-    client: WorkerClient,
+    formatting: FileFormatting,
     source: vscode.Uri | undefined,
     target?: vscode.Uri,
 ): Promise<void> {
@@ -24,6 +55,12 @@ export async function formatFileToNewFile(
     if (/\.html?$/i.test(input.path)) {
         void vscode.window.showWarningMessage(
             'Formatting to a new file supports JSON and XML. Open HTML files and format them in the editor.',
+        );
+        return;
+    }
+    if (hasUnsavedChanges(input)) {
+        void vscode.window.showWarningMessage(
+            `${path.basename(input.fsPath)} has unsaved changes. Save it first, because the new file is made from the version on disk.`,
         );
         return;
     }
@@ -73,7 +110,7 @@ export async function formatFileToNewFile(
                 const abort = new AbortController();
                 token.onCancellationRequested(() => abort.abort());
                 let shown = 0;
-                return client.run(request, abort.signal, (fraction) => {
+                return formatting.run(request, abort.signal, (fraction) => {
                     const percent = Math.floor(fraction * 100);
                     progress.report({ increment: percent - shown, message: `${percent}%` });
                     shown = percent;
@@ -81,8 +118,6 @@ export async function formatFileToNewFile(
             },
         );
     } catch (error: unknown) {
-        // The worker cleans up after itself unless it was stopped part-way.
-        await fs.rm(temporary, { force: true, maxRetries: 5 }).catch(() => undefined);
         if (!(error instanceof CancelledError)) {
             const reason = error instanceof Error ? error.message : String(error);
             void vscode.window.showErrorMessage(
@@ -115,6 +150,18 @@ export async function formatFileToNewFile(
 export function activeFile(): vscode.Uri | undefined {
     const input = vscode.window.tabGroups.activeTabGroup.activeTab?.input;
     return input instanceof vscode.TabInputText ? input.uri : undefined;
+}
+
+/** Looks at tabs, because documents above 50 MB are not visible to extensions. */
+function hasUnsavedChanges(file: vscode.Uri): boolean {
+    return vscode.window.tabGroups.all.some((group) =>
+        group.tabs.some(
+            ({ input, isDirty }) =>
+                isDirty &&
+                input instanceof vscode.TabInputText &&
+                input.uri.toString() === file.toString(),
+        ),
+    );
 }
 
 async function pickSource(): Promise<vscode.Uri | undefined> {

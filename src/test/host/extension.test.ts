@@ -3,6 +3,8 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
+import { FileFormatting } from '../../fileFormatting';
+import { CancelledError, WorkerClient } from '../../worker/client';
 
 const EXTENSION = 'iamshreydxv.large-file-formatter';
 const FORMAT = 'large-file-formatter.formatCurrentDocument';
@@ -168,6 +170,81 @@ suite('In VS Code', function () {
             fs.readdirSync(dir).filter((name) => name.endsWith('.partial')),
             [],
         );
+    });
+
+    test('finishes formatting after switching to another tab', async () => {
+        const editor = await open('.json', `[${'1,'.repeat(1_000_000)}1]`);
+        const { document } = editor;
+        const formatting = vscode.commands.executeCommand(FORMAT);
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        assert.strictEqual(document.lineCount, 1, 'formatting finished before the switch');
+        const other = path.join(dir, 'other.json');
+        fs.writeFileSync(other, '[1]');
+        await vscode.window.showTextDocument(vscode.Uri.file(other), { preview: false });
+        await formatting;
+        assert.strictEqual(document.lineCount, 1_000_004);
+        await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
+        await vscode.window.showTextDocument(document);
+    });
+
+    test('does not make a new file from an outdated version on disk', async () => {
+        const editor = await open('.json', '{"old":1}');
+        const output = path.join(dir, 'outdated.json');
+        await editor.edit((edit) => edit.replace(new vscode.Range(0, 2, 0, 5), 'new'));
+        const run = () =>
+            vscode.commands.executeCommand(TO_FILE, editor.document.uri, vscode.Uri.file(output));
+        await run();
+        assert.ok(!fs.existsSync(output));
+        await editor.document.save();
+        await run();
+        assert.match(fs.readFileSync(output, 'utf8'), /"new": 1/);
+    });
+
+    test('a long file job does not hold up documents', async () => {
+        const input = path.join(dir, 'long.json');
+        const output = path.join(dir, 'long.formatted.json');
+        fs.writeFileSync(input, `[${'1,'.repeat(15_000_000)}1]`);
+        const job = vscode.commands.executeCommand(
+            TO_FILE,
+            vscode.Uri.file(input),
+            vscode.Uri.file(output),
+        );
+        const editor = await open('.json', JSON.stringify(Array(100_000).fill(1)));
+        await vscode.commands.executeCommand(FORMAT);
+        assert.ok(editor.document.lineCount > 100_000);
+        assert.ok(!fs.existsSync(output), 'the file job finished first');
+        await job;
+        assert.ok(fs.existsSync(output));
+    });
+
+    test('stopping a file job removes the unfinished file', async () => {
+        const input = path.join(dir, 'stopped.json');
+        fs.writeFileSync(input, `[${'1,'.repeat(15_000_000)}1]`);
+        const request = {
+            kind: 'file' as const,
+            input,
+            output: path.join(dir, 'stopped.out'),
+            temporary: path.join(dir, 'stopped.partial'),
+            options: { indentUnit: '  ', insertFinalNewline: true, minify: false },
+        };
+        const worker = path.resolve(__dirname, '..', '..', 'worker', 'formatWorker.js');
+        const files = new FileFormatting(new WorkerClient(worker));
+        const sizeWhenStopped = new Promise<number>((resolve, reject) => {
+            files
+                .run(request, new AbortController().signal, () => {
+                    if (fs.existsSync(request.temporary)) {
+                        resolve(fs.statSync(request.temporary).size);
+                    }
+                })
+                .then(
+                    () => reject(new Error('the job was not stopped')),
+                    (error: unknown) => assert.ok(error instanceof CancelledError),
+                );
+        });
+        await sizeWhenStopped;
+        await files.dispose();
+        assert.ok(!fs.existsSync(request.temporary));
+        assert.ok(!fs.existsSync(request.output));
     });
 
     test('never overwrites the original', async () => {
