@@ -1,0 +1,65 @@
+name: CI
+
+on:
+    pull_request:
+    push:
+        branches: [main]
+
+permissions:
+    contents: read
+
+concurrency:
+    group: ci-${{ github.ref }}
+    cancel-in-progress: true
+
+jobs:
+    test:
+        name: VS Code ${{ matrix.vscode }} on ${{ matrix.os }}
+        runs-on: ${{ matrix.os }}
+        timeout-minutes: 15
+        strategy:
+            fail-fast: false
+            matrix:
+                include:
+                    # The oldest version in package.json "engines".
+                    - { os: ubuntu-latest, vscode: 1.75.0 }
+                    - { os: ubuntu-latest, vscode: stable }
+                    - { os: windows-latest, vscode: stable }
+        env:
+            VSCODE_TEST_VERSION: ${{ matrix.vscode }}
+        steps:
+            - uses: actions/checkout@v7
+            - uses: pnpm/action-setup@v6
+              with:
+                  version: 12.21.0
+            - uses: actions/setup-node@v7
+              with:
+                  node-version: 22
+                  cache: pnpm
+            - run: pnpm install --frozen-lockfile
+            - name: Test
+              if: runner.os == 'Linux'
+              run: xvfb-run -a pnpm test
+            - name: Test
+              if: runner.os != 'Linux'
+              run: pnpm test
+
+    package:
+        runs-on: ubuntu-latest
+        timeout-minutes: 10
+        steps:
+            - uses: actions/checkout@v7
+            - uses: pnpm/action-setup@v6
+              with:
+                  version: 12.21.0
+            - uses: actions/setup-node@v7
+              with:
+                  node-version: 22
+                  cache: pnpm
+            - run: pnpm install --frozen-lockfile
+            - run: pnpm dlx @vscode/vsce@3 package --no-dependencies --out large-file-formatter.vsix
+            - uses: actions/upload-artifact@v7
+              with:
+                  name: vsix
+                  path: large-file-formatter.vsix
+                  if-no-files-found: error
