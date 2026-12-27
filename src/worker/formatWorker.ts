@@ -1,36 +1,33 @@
 import { parentPort } from 'node:worker_threads';
-import {
-    WorkerFormatFailure,
-    WorkerFormatRequest,
-    WorkerFormatResponse,
-    WorkerFormatSuccess,
-} from '../types';
-import { buildMinimalTextEdits } from '../common/edits';
-import { formatDocument } from '../common/pipelines';
+import { formatToEdits } from '../engine/formatEdits';
+import { formatFile } from './formatFile';
+import { WorkerMessage, WorkerRequest } from './protocol';
 
-if (parentPort === null) {
-    throw new Error('Format worker started without parent port.');
+const PROGRESS_INTERVAL_MS = 200;
+
+const port = parentPort;
+if (port === null) {
+    throw new Error('The format worker must run as a worker thread.');
 }
 
-parentPort.on('message', (request: WorkerFormatRequest) => {
+const send = (message: WorkerMessage): void => port.postMessage(message);
+
+port.on('message', (request: WorkerRequest) => {
     try {
-        const result = formatDocument(request.language, request.text, request.options);
-        const edits = buildMinimalTextEdits(request.text, result.formattedText);
-        const response: WorkerFormatSuccess = {
-            requestId: request.requestId,
-            ok: true,
-            result,
-            edits,
-        };
-        parentPort?.postMessage(response satisfies WorkerFormatResponse);
+        if (request.kind === 'text') {
+            const { language, text, options, range } = request;
+            send({ kind: 'done', outcome: formatToEdits(language, text, options, range) });
+            return;
+        }
+        let reportedAt = 0;
+        const outcome = formatFile(request, (fraction) => {
+            if (Date.now() - reportedAt >= PROGRESS_INTERVAL_MS) {
+                reportedAt = Date.now();
+                send({ kind: 'progress', fraction });
+            }
+        });
+        send({ kind: 'done', outcome });
     } catch (error: unknown) {
-        const message =
-            error instanceof Error ? error.message : 'Unknown worker formatting failure.';
-        const response: WorkerFormatFailure = {
-            requestId: request.requestId,
-            ok: false,
-            message,
-        };
-        parentPort?.postMessage(response satisfies WorkerFormatResponse);
+        send({ kind: 'failed', message: error instanceof Error ? error.message : String(error) });
     }
 });

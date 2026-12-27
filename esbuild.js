@@ -32,6 +32,8 @@ const sharedBuildOptions = {
     sourcemap: !production,
     sourcesContent: false,
     platform: 'node',
+    // VS Code 1.75, the oldest supported version, runs extensions on Node 16.
+    target: 'node16',
     logLevel: 'silent',
     plugins: [esbuildProblemMatcherPlugin],
 };
